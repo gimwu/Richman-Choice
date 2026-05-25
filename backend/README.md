@@ -13,6 +13,19 @@ cp .env.example .env
 uvicorn app.main:app --reload --port 8000
 ```
 
+## Docker
+
+```bash
+cd backend
+docker build -t richman-choice-backend .
+docker run -d --name richman-choice-api -p 8000:8000 --env-file .env richman-choice-backend
+```
+
+Then open:
+
+- `http://localhost:8000/api/v1/health`
+- `http://localhost:8000/api/v1/docs`
+
 ## Structure
 
 - `app/main.py`: FastAPI app entry
