@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { ChartLine } from "@/components/TradingViewLikeChart";
 import TradingViewLikeChart from "@/components/TradingViewLikeChart";
+import { API_ENDPOINTS } from "@/config/appConfig";
 
 type RangePreset = "7D" | "30D" | "YTD" | "1Y" | "CUSTOM";
 
@@ -66,8 +67,6 @@ const LINE_COLORS = [
   "#0891b2",
 ];
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1";
-
 function normalizeWeights(values: Record<string, number>): Array<{ memberId: string; weight: number }> {
   const positiveEntries = Object.entries(values).filter(([, value]) => value > 0);
   const total = positiveEntries.reduce((sum, [, value]) => sum + value, 0);
@@ -98,7 +97,7 @@ export default function HomePage() {
   const assetsQuery = useQuery({
     queryKey: ["assets"],
     queryFn: async (): Promise<Asset[]> => {
-      const response = await fetch(`${API_BASE_URL}/assets`);
+      const response = await fetch(API_ENDPOINTS.assets());
       if (!response.ok) {
         throw new Error("Failed to fetch assets");
       }
@@ -109,7 +108,7 @@ export default function HomePage() {
   const groupsQuery = useQuery({
     queryKey: ["groups"],
     queryFn: async (): Promise<Group[]> => {
-      const response = await fetch(`${API_BASE_URL}/groups`);
+      const response = await fetch(API_ENDPOINTS.groups());
       if (!response.ok) {
         throw new Error("Failed to fetch groups");
       }
@@ -185,7 +184,7 @@ export default function HomePage() {
         }
       }
 
-      const response = await fetch(`${API_BASE_URL}/compare?${params.toString()}`);
+      const response = await fetch(API_ENDPOINTS.compare(params));
       if (!response.ok) {
         throw new Error("Failed to fetch compare data");
       }
@@ -196,7 +195,7 @@ export default function HomePage() {
 
   const createGroupMutation = useMutation({
     mutationFn: async (payload: { name: string; members: GroupMemberInput[] }) => {
-      const response = await fetch(`${API_BASE_URL}/groups`, {
+      const response = await fetch(API_ENDPOINTS.groups(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
