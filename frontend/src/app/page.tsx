@@ -1,26 +1,58 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { ChartLine } from "@/components/TradingViewLikeChart";
 import TradingViewLikeChart from "@/components/TradingViewLikeChart";
-import {
-  ASSETS,
-  Comparable,
-  DEFAULT_GROUPS,
-  getMockAssetSeries,
-  normalizeWeights,
-  AssetGroup,
-  PricePoint,
-} from "@/lib/marketData";
 
 type RangePreset = "7D" | "30D" | "YTD" | "1Y" | "CUSTOM";
 
-type RankedItem = {
+type RankingItem = {
   id: string;
   name: string;
   type: "asset" | "group";
-  returnPct: number;
+  return_pct: number;
+};
+
+type Comparable = {
+  id: string;
+  name: string;
+  type: "asset" | "group";
+};
+
+type Asset = {
+  id: string;
+  symbol: string;
+  name: string;
+};
+
+type GroupMemberInput = {
+  member_type: "asset" | "group";
+  member_id: string;
+  weight: number;
+};
+
+type Group = {
+  id: string;
+  name: string;
+  members: GroupMemberInput[];
+};
+
+type CompareLinePoint = {
+  time: string;
+  value: number;
+};
+
+type CompareLineResponse = {
+  id: string;
+  name: string;
+  type: "asset" | "group";
+  data: CompareLinePoint[];
+};
+
+type CompareResponse = {
+  lines: CompareLineResponse[];
+  ranking: RankingItem[];
 };
 
 const LINE_COLORS = [
@@ -34,64 +66,25 @@ const LINE_COLORS = [
   "#0891b2",
 ];
 
-function getStartDateByPreset(preset: RangePreset): Date | null {
-  const now = new Date();
-  if (preset === "YTD") {
-    return new Date(now.getFullYear(), 0, 1);
-  }
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1";
 
-  if (preset === "1Y") {
-    return new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
-  }
-
-  if (preset === "30D") {
-    return new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-  }
-
-  if (preset === "7D") {
-    return new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-  }
-
-  return null;
-}
-
-function filterSeriesByDate(
-  series: PricePoint[],
-  rangePreset: RangePreset,
-  customStart: string,
-  customEnd: string,
-): PricePoint[] {
-  if (!series.length) {
+function normalizeWeights(values: Record<string, number>): Array<{ memberId: string; weight: number }> {
+  const positiveEntries = Object.entries(values).filter(([, value]) => value > 0);
+  const total = positiveEntries.reduce((sum, [, value]) => sum + value, 0);
+  if (total <= 0) {
     return [];
   }
 
-  let startDate: Date | null = getStartDateByPreset(rangePreset);
-  let endDate: Date | null = null;
-
-  if (rangePreset === "CUSTOM") {
-    startDate = customStart ? new Date(customStart) : null;
-    endDate = customEnd ? new Date(customEnd) : null;
-  }
-
-  return series.filter((point) => {
-    const d = new Date(point.date);
-    if (startDate && d < startDate) {
-      return false;
-    }
-    if (endDate && d > endDate) {
-      return false;
-    }
-    return true;
-  });
+  return positiveEntries.map(([memberId, weight]) => ({ memberId, weight: weight / total }));
 }
 
 export default function HomePage() {
+  const queryClient = useQueryClient();
   const [rangePreset, setRangePreset] = useState<RangePreset>("30D");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [searchKeyword, setSearchKeyword] = useState("");
 
-  const [groups, setGroups] = useState(DEFAULT_GROUPS);
   const [selectedIds, setSelectedIds] = useState<string[]>([
     "a_cn_hs300",
     "a_us_spy",
@@ -100,48 +93,53 @@ export default function HomePage() {
 
   const [newGroupName, setNewGroupName] = useState("");
   const [draftWeights, setDraftWeights] = useState<Record<string, number>>({});
+  const [createError, setCreateError] = useState("");
 
-  const query = useQuery({
-    queryKey: ["mock-asset-series"],
-    queryFn: async () => getMockAssetSeries(),
+  const assetsQuery = useQuery({
+    queryKey: ["assets"],
+    queryFn: async (): Promise<Asset[]> => {
+      const response = await fetch(`${API_BASE_URL}/assets`);
+      if (!response.ok) {
+        throw new Error("Failed to fetch assets");
+      }
+      return response.json() as Promise<Asset[]>;
+    },
   });
 
-  const comparables = useMemo<Comparable[]>(
-    () => [
-      ...ASSETS.map((asset) => ({
+  const groupsQuery = useQuery({
+    queryKey: ["groups"],
+    queryFn: async (): Promise<Group[]> => {
+      const response = await fetch(`${API_BASE_URL}/groups`);
+      if (!response.ok) {
+        throw new Error("Failed to fetch groups");
+      }
+      return response.json() as Promise<Group[]>;
+    },
+  });
+
+  const comparables = useMemo<Comparable[]>(() => {
+    const assets = assetsQuery.data ?? [];
+    const groups = groupsQuery.data ?? [];
+    return [
+      ...assets.map((asset) => ({
         id: asset.id,
         name: `${asset.name} (${asset.symbol})`,
         type: "asset" as const,
       })),
-      ...groups.map((group) => ({
+      ...groups.map((group: Group) => ({
         id: group.id,
         name: group.name,
         type: "group" as const,
       })),
-    ],
-    [groups],
-  );
+    ];
+  }, [assetsQuery.data, groupsQuery.data]);
 
   const selectedComparables = useMemo(
     () => comparables.filter((item) => selectedIds.includes(item.id)),
     [comparables, selectedIds],
   );
 
-  const groupMemberCandidates = useMemo<Comparable[]>(
-    () => [
-      ...ASSETS.map((asset) => ({
-        id: asset.id,
-        name: `${asset.name} (${asset.symbol})`,
-        type: "asset" as const,
-      })),
-      ...groups.map((group) => ({
-        id: group.id,
-        name: group.name,
-        type: "group" as const,
-      })),
-    ],
-    [groups],
-  );
+  const groupMemberCandidates = comparables;
 
   const filteredCandidates = useMemo(() => {
     const keyword = searchKeyword.trim().toLowerCase();
@@ -172,109 +170,66 @@ export default function HomePage() {
     });
   }, [draftWeights, groupMemberCandidates]);
 
-  const seriesByComparableId = useMemo(() => {
-    if (!query.data) {
-      return {};
-    }
-
-    const map: Record<string, PricePoint[]> = { ...query.data };
-    const groupById = groups.reduce<Record<string, AssetGroup>>((acc, group) => {
-      acc[group.id] = group;
-      return acc;
-    }, {});
-
-    const computeComparableSeries = (comparableId: string, visiting: Set<string>): PricePoint[] => {
-      if (map[comparableId]) {
-        return map[comparableId];
+  const compareQuery = useQuery({
+    queryKey: ["compare", selectedIds, rangePreset, customStart, customEnd],
+    queryFn: async (): Promise<CompareResponse> => {
+      const params = new URLSearchParams();
+      selectedIds.forEach((id) => params.append("selected_ids", id));
+      params.append("range_preset", rangePreset);
+      if (rangePreset === "CUSTOM") {
+        if (customStart) {
+          params.append("custom_start", customStart);
+        }
+        if (customEnd) {
+          params.append("custom_end", customEnd);
+        }
       }
 
-      const group = groupById[comparableId];
-      if (!group || visiting.has(comparableId)) {
-        return [];
+      const response = await fetch(`${API_BASE_URL}/compare?${params.toString()}`);
+      if (!response.ok) {
+        throw new Error("Failed to fetch compare data");
       }
+      return response.json() as Promise<CompareResponse>;
+    },
+    enabled: selectedIds.length > 0 && !!assetsQuery.data && !!groupsQuery.data,
+  });
 
-      visiting.add(comparableId);
-      const memberSeriesList = group.members
-        .map((member) => ({
-          weight: member.weight,
-          series: computeComparableSeries(member.memberId, visiting),
-        }))
-        .filter((item) => item.series.length > 0);
-
-      visiting.delete(comparableId);
-
-      if (!memberSeriesList.length) {
-        map[comparableId] = [];
-        return map[comparableId];
-      }
-
-      const anchorSeries = memberSeriesList.reduce(
-        (longest, current) =>
-          current.series.length > longest.length ? current.series : longest,
-        memberSeriesList[0].series,
-      );
-
-      const mixedSeries = anchorSeries.map((point, idx) => {
-        const nav = memberSeriesList.reduce((acc, memberData) => {
-          const memberSeries = memberData.series;
-          const base = memberSeries[0]?.close ?? 1;
-          const current =
-            memberSeries[idx]?.close ??
-            memberSeries[memberSeries.length - 1]?.close ??
-            base;
-          return acc + memberData.weight * (current / base);
-        }, 0);
-
-        return {
-          date: point.date,
-          close: Number((nav * 100).toFixed(4)),
-        };
+  const createGroupMutation = useMutation({
+    mutationFn: async (payload: { name: string; members: GroupMemberInput[] }) => {
+      const response = await fetch(`${API_BASE_URL}/groups`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       });
+      if (!response.ok) {
+        throw new Error("Failed to create group");
+      }
+      return response.json() as Promise<Group>;
+    },
+    onSuccess: async (group) => {
+      setSelectedIds((prev) => (prev.includes(group.id) ? prev : [...prev, group.id]));
+      setNewGroupName("");
+      setDraftWeights({});
+      setCreateError("");
+      await queryClient.invalidateQueries({ queryKey: ["groups"] });
+      await queryClient.invalidateQueries({ queryKey: ["compare"] });
+    },
+    onError: () => {
+      setCreateError("创建资产组失败，请稍后重试。");
+    },
+  });
 
-      map[comparableId] = mixedSeries;
-      return mixedSeries;
-    };
+  const chartSeries = useMemo<ChartLine[]>(() => {
+    const lines = compareQuery.data?.lines ?? [];
+    return lines.map((line, index) => ({
+      id: line.id,
+      name: `${line.name} [${line.type === "asset" ? "资产" : "资产组"}]`,
+      color: LINE_COLORS[index % LINE_COLORS.length],
+      data: line.data,
+    }));
+  }, [compareQuery.data?.lines]);
 
-    for (const group of groups) {
-      computeComparableSeries(group.id, new Set<string>());
-    }
-
-    return map;
-  }, [groups, query.data]);
-
-  const chartResult = useMemo(() => {
-    const selected = selectedComparables
-      .map((item) => {
-        const rawSeries = seriesByComparableId[item.id] ?? [];
-        const filteredSeries = filterSeriesByDate(rawSeries, rangePreset, customStart, customEnd);
-        return { ...item, series: filteredSeries };
-      })
-      .filter((item) => item.series.length > 1);
-
-    const chartSeries: ChartLine[] = selected.map((item, index) => {
-      const base = item.series[0].close;
-      return {
-        id: item.id,
-        name: `${item.name} [${item.type === "asset" ? "资产" : "资产组"}]`,
-        color: LINE_COLORS[index % LINE_COLORS.length],
-        data: item.series.map((point) => ({
-          time: point.date,
-          value: Number(((point.close / base) * 100).toFixed(2)),
-        })),
-      };
-    });
-
-    const ranking: RankedItem[] = selected
-      .map((item) => {
-        const first = item.series[0].close;
-        const last = item.series[item.series.length - 1].close;
-        const returnPct = ((last - first) / first) * 100;
-        return { id: item.id, name: item.name, type: item.type, returnPct };
-      })
-      .sort((a, b) => b.returnPct - a.returnPct);
-
-    return { chartSeries, ranking };
-  }, [customEnd, customStart, rangePreset, selectedComparables, seriesByComparableId]);
+  const ranking = useMemo(() => compareQuery.data?.ranking ?? [], [compareQuery.data?.ranking]);
 
   const rangeButtons: RangePreset[] = ["7D", "30D", "YTD", "1Y", "CUSTOM"];
 
@@ -298,22 +253,22 @@ export default function HomePage() {
       },
       {},
     );
-    const members = normalizeWeights(scopedDraftWeights);
+    const members = normalizeWeights(scopedDraftWeights).map((member) => {
+      const target = groupMemberCandidates.find((candidate) => candidate.id === member.memberId);
+      return {
+        member_type: target?.type ?? "asset",
+        member_id: member.memberId,
+        weight: member.weight,
+      } satisfies GroupMemberInput;
+    });
     if (!members.length || !newGroupName.trim()) {
       return;
     }
 
-    const groupId = `g_custom_${Date.now()}`;
-    const nextGroup = {
-      id: groupId,
+    createGroupMutation.mutate({
       name: newGroupName.trim(),
       members,
-    };
-
-    setGroups((prev) => [...prev, nextGroup]);
-    setSelectedIds((prev) => [...prev, groupId]);
-    setNewGroupName("");
-    setDraftWeights({});
+    });
   };
 
   return (
@@ -465,12 +420,12 @@ export default function HomePage() {
                 </div>
               )}
             </div>
-            {query.isLoading ? (
+            {compareQuery.isLoading || assetsQuery.isLoading || groupsQuery.isLoading ? (
               <p className="py-24 text-center text-slate-500">正在加载行情数据...</p>
-            ) : query.isError ? (
+            ) : compareQuery.isError || assetsQuery.isError || groupsQuery.isError ? (
               <p className="py-24 text-center text-rose-600">数据加载失败，请稍后重试。</p>
-            ) : chartResult.chartSeries.length ? (
-              <TradingViewLikeChart series={chartResult.chartSeries} height={520} />
+            ) : chartSeries.length ? (
+              <TradingViewLikeChart series={chartSeries} height={520} />
             ) : (
               <p className="py-24 text-center text-slate-500">请先添加至少两个可比较对象，或调整时间区间。</p>
             )}
@@ -479,7 +434,7 @@ export default function HomePage() {
           <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
             <h2 className="text-base font-semibold">区间收益率排名</h2>
             <div className="mt-3 space-y-2">
-              {chartResult.ranking.map((item, index) => (
+              {ranking.map((item, index) => (
                 <div
                   key={item.id}
                   className="grid grid-cols-[28px_1fr_auto] items-center gap-2 rounded-md border border-slate-200 px-3 py-2 text-sm"
@@ -491,17 +446,22 @@ export default function HomePage() {
                       {item.type === "asset" ? "资产" : "资产组"}
                     </span>
                   </span>
-                  <span className={item.returnPct >= 0 ? "text-emerald-600" : "text-rose-600"}>
-                    {item.returnPct >= 0 ? "+" : ""}
-                    {item.returnPct.toFixed(2)}%
+                  <span className={item.return_pct >= 0 ? "text-emerald-600" : "text-rose-600"}>
+                    {item.return_pct >= 0 ? "+" : ""}
+                    {item.return_pct.toFixed(2)}%
                   </span>
                 </div>
               ))}
-              {!chartResult.ranking.length && <p className="text-sm text-slate-500">暂无排名数据。</p>}
+              {!ranking.length && <p className="text-sm text-slate-500">暂无排名数据。</p>}
             </div>
           </section>
         </div>
       </section>
+      {createError && (
+        <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+          {createError}
+        </div>
+      )}
     </main>
   );
 }
