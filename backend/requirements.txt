@@ -7,3 +7,5 @@ alembic
 redis
 apscheduler
 httpx
+akshare
+baostock

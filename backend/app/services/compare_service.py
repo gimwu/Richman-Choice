@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta
 
-from app.schemas.asset import AssetOut
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
 from app.schemas.compare import CompareLine, CompareLinePoint, CompareResponse, RankingItem
 from app.schemas.group import AssetGroupOut
 from app.services.asset_service import list_assets
+from app.services.db_schema_service import ensure_domain_tables
 from app.services.group_service import list_groups
-from app.services.mock_data_service import get_mock_asset_series
 
 
 def _resolve_start_date(range_preset: str, custom_start: str | None) -> datetime | None:
@@ -30,19 +32,41 @@ def _resolve_end_date(range_preset: str, custom_end: str | None) -> datetime | N
 
 
 def get_compare_result(
+    db: Session,
     selected_ids: list[str],
     range_preset: str,
     custom_start: str | None = None,
     custom_end: str | None = None,
 ) -> CompareResponse:
-    assets: list[AssetOut] = list_assets()
-    groups: list[AssetGroupOut] = list_groups()
+    ensure_domain_tables(db)
+    assets = list_assets(db)
+    groups: list[AssetGroupOut] = list_groups(db)
     asset_name_map = {asset.id: f"{asset.name} ({asset.symbol})" for asset in assets}
     group_map = {group.id: group for group in groups}
+    start_date = _resolve_start_date(range_preset, custom_start)
+    end_date = _resolve_end_date(range_preset, custom_end)
 
-    series_cache: dict[str, list[tuple[str, float]]] = {
-        asset.id: get_mock_asset_series(asset.id) for asset in assets
-    }
+    series_cache: dict[str, list[tuple[str, float]]] = {}
+
+    def load_asset_series(asset_id: str) -> list[tuple[str, float]]:
+        query = """
+            SELECT ts, close
+            FROM asset_prices
+            WHERE asset_id = :asset_id
+        """
+        params: dict[str, object] = {"asset_id": asset_id}
+        if start_date:
+            query += " AND ts >= :start_date"
+            params["start_date"] = start_date.date()
+        if end_date:
+            query += " AND ts <= :end_date"
+            params["end_date"] = end_date.date()
+        query += " ORDER BY ts ASC"
+        rows = db.execute(text(query), params).all()
+        return [(row[0].isoformat(), float(row[1])) for row in rows]
+
+    for asset in assets:
+        series_cache[asset.id] = load_asset_series(asset.id)
 
     def resolve_series(target_id: str, visiting: set[str]) -> list[tuple[str, float]]:
         if target_id in series_cache:
@@ -77,9 +101,6 @@ def get_compare_result(
         series_cache[target_id] = mixed
         return mixed
 
-    start_date = _resolve_start_date(range_preset, custom_start)
-    end_date = _resolve_end_date(range_preset, custom_end)
-
     lines: list[CompareLine] = []
     ranking: list[RankingItem] = []
 
@@ -88,14 +109,7 @@ def get_compare_result(
         if len(raw_series) <= 1:
             continue
 
-        filtered = []
-        for time_str, close in raw_series:
-            dt = datetime.fromisoformat(time_str)
-            if start_date and dt < start_date:
-                continue
-            if end_date and dt > end_date:
-                continue
-            filtered.append((time_str, close))
+        filtered = raw_series
 
         if len(filtered) <= 1:
             continue
