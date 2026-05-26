@@ -26,6 +26,16 @@ Then open:
 - `http://localhost:8000/api/v1/health`
 - `http://localhost:8000/api/v1/docs`
 
+## Test GCP PostgreSQL Connection
+
+```bash
+cd backend
+cp .env.gcp-db.example .env.gcp-db
+# Fill .env.gcp-db with your real instance values
+
+python scripts/test_postgres_connection.py --env-file .env.gcp-db
+```
+
 ## Structure
 
 - `app/main.py`: FastAPI app entry
