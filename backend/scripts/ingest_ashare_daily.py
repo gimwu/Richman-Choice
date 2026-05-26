@@ -147,16 +147,26 @@ def fetch_stock_list_baostock(max_attempts: int = 6, base_sleep_seconds: float =
             if rs.error_code != "0":
                 raise RuntimeError(f"query_stock_basic error: {rs.error_msg}")
 
+            fields = rs.fields
             stocks: list[StockMeta] = []
             while rs.next():
                 row = rs.get_row_data()
-                code = row[0] if len(row) > 0 else ""
-                name = row[1] if len(row) > 1 else ""
+                row_map = {key: value for key, value in zip(fields, row, strict=False)}
+                code = row_map.get("code", "")
+                name = row_map.get("code_name", "")
+                sec_type = row_map.get("type", "")
+                status = row_map.get("status", "")
+
+                # Keep only active A-share stocks.
+                if sec_type != "1" or status != "1":
+                    continue
                 if not code or "." not in code:
                     continue
                 market_prefix, symbol = code.split(".", 1)
                 market = market_prefix.upper()
                 if market not in {"SH", "SZ", "BJ"}:
+                    continue
+                if len(symbol) != 6 or not symbol.isdigit():
                     continue
 
                 stocks.append(

@@ -84,11 +84,7 @@ export default function HomePage() {
   const [customEnd, setCustomEnd] = useState("");
   const [searchKeyword, setSearchKeyword] = useState("");
 
-  const [selectedIds, setSelectedIds] = useState<string[]>([
-    "a_cn_hs300",
-    "a_us_spy",
-    "g_balanced",
-  ]);
+  const [selectedIds, setSelectedIds] = useState<string[] | null>(null);
 
   const [newGroupName, setNewGroupName] = useState("");
   const [draftWeights, setDraftWeights] = useState<Record<string, number>>({});
@@ -133,24 +129,24 @@ export default function HomePage() {
     ];
   }, [assetsQuery.data, groupsQuery.data]);
 
-  const selectedComparables = useMemo(
-    () => comparables.filter((item) => selectedIds.includes(item.id)),
-    [comparables, selectedIds],
-  );
-
   const groupMemberCandidates = comparables;
+  const effectiveSelectedIds = selectedIds ?? comparables.slice(0, 3).map((item) => item.id);
+  const effectiveSelectedComparables = useMemo(
+    () => comparables.filter((item) => effectiveSelectedIds.includes(item.id)),
+    [comparables, effectiveSelectedIds],
+  );
 
   const filteredCandidates = useMemo(() => {
     const keyword = searchKeyword.trim().toLowerCase();
     return comparables
-      .filter((item) => !selectedIds.includes(item.id))
+      .filter((item) => !effectiveSelectedIds.includes(item.id))
       .filter((item) => {
         if (!keyword) {
           return true;
         }
         return item.name.toLowerCase().includes(keyword);
       });
-  }, [comparables, searchKeyword, selectedIds]);
+  }, [comparables, effectiveSelectedIds, searchKeyword]);
 
   const sortedGroupMemberCandidates = useMemo(() => {
     return [...groupMemberCandidates].sort((a, b) => {
@@ -170,10 +166,10 @@ export default function HomePage() {
   }, [draftWeights, groupMemberCandidates]);
 
   const compareQuery = useQuery({
-    queryKey: ["compare", selectedIds, rangePreset, customStart, customEnd],
+    queryKey: ["compare", effectiveSelectedIds, rangePreset, customStart, customEnd],
     queryFn: async (): Promise<CompareResponse> => {
       const params = new URLSearchParams();
-      selectedIds.forEach((id) => params.append("selected_ids", id));
+      effectiveSelectedIds.forEach((id) => params.append("selected_ids", id));
       params.append("range_preset", rangePreset);
       if (rangePreset === "CUSTOM") {
         if (customStart) {
@@ -190,7 +186,7 @@ export default function HomePage() {
       }
       return response.json() as Promise<CompareResponse>;
     },
-    enabled: selectedIds.length > 0 && !!assetsQuery.data && !!groupsQuery.data,
+    enabled: effectiveSelectedIds.length > 0 && !!assetsQuery.data && !!groupsQuery.data,
   });
 
   const createGroupMutation = useMutation({
@@ -206,7 +202,10 @@ export default function HomePage() {
       return response.json() as Promise<Group>;
     },
     onSuccess: async (group) => {
-      setSelectedIds((prev) => (prev.includes(group.id) ? prev : [...prev, group.id]));
+      setSelectedIds((prev) => {
+        const base = prev ?? effectiveSelectedIds;
+        return base.includes(group.id) ? base : [...base, group.id];
+      });
       setNewGroupName("");
       setDraftWeights({});
       setCreateError("");
@@ -237,11 +236,17 @@ export default function HomePage() {
   const canCreateGroup = newGroupName.trim().length > 0 && weightTotal > 0;
 
   const handleAddComparable = (id: string) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setSelectedIds((prev) => {
+      const base = prev ?? effectiveSelectedIds;
+      return base.includes(id) ? base : [...base, id];
+    });
   };
 
   const handleRemoveComparable = (id: string) => {
-    setSelectedIds((prev) => prev.filter((item) => item !== id));
+    setSelectedIds((prev) => {
+      const base = prev ?? effectiveSelectedIds;
+      return base.filter((item) => item !== id);
+    });
   };
 
   const handleCreateGroup = () => {
@@ -311,7 +316,7 @@ export default function HomePage() {
           <div>
             <h2 className="text-base font-semibold">当前对比对象</h2>
             <div className="mt-2 flex flex-wrap gap-2">
-              {selectedComparables.map((item) => (
+              {effectiveSelectedComparables.map((item) => (
                 <button
                   key={item.id}
                   type="button"
