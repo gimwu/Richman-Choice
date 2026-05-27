@@ -15,6 +15,11 @@ import akshare as ak
 import baostock as bs
 import psycopg
 
+BAOSTOCK_DAILY_FIELDS = (
+    "date,code,open,high,low,close,preclose,volume,amount,"
+    "adjustflag,turn,tradestatus,pctChg,isST"
+)
+
 
 @dataclass(frozen=True)
 class StockMeta:
@@ -262,7 +267,7 @@ def fetch_single_stock_history_baostock(
 
             rs = bs.query_history_k_data_plus(
                 bs_code,
-                "date,open,high,low,close,volume,tradestatus",
+                BAOSTOCK_DAILY_FIELDS,
                 start_date=start,
                 end_date=end,
                 frequency="d",
@@ -271,23 +276,29 @@ def fetch_single_stock_history_baostock(
             if rs.error_code != "0":
                 raise RuntimeError(f"query_history error: {rs.error_msg}")
 
+            fields = rs.fields
             rows: list[tuple[Any, ...]] = []
-            while rs.next():
+            while rs.error_code == "0" and rs.next():
                 row = rs.get_row_data()
-                trade_status = row[6] if len(row) > 6 else "1"
+                row_map = {key: value for key, value in zip(fields, row, strict=False)}
+                trade_status = row_map.get("tradestatus", "1")
                 # Skip paused/invalid trading days.
                 if trade_status != "1":
+                    continue
+
+                close = row_map.get("close", "")
+                if not close:
                     continue
 
                 rows.append(
                     (
                         stock.asset_id,
-                        row[0],
-                        float(row[1]) if row[1] else None,
-                        float(row[2]) if row[2] else None,
-                        float(row[3]) if row[3] else None,
-                        float(row[4]),
-                        float(row[5]) if row[5] else None,
+                        row_map.get("date"),
+                        float(row_map["open"]) if row_map.get("open") else None,
+                        float(row_map["high"]) if row_map.get("high") else None,
+                        float(row_map["low"]) if row_map.get("low") else None,
+                        float(close),
+                        float(row_map["volume"]) if row_map.get("volume") else None,
                         "baostock",
                     )
                 )

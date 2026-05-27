@@ -68,4 +68,25 @@ def ensure_domain_tables(db: Session) -> None:
             """
         )
     )
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS group_nav_daily (
+                group_id TEXT NOT NULL REFERENCES asset_groups(id) ON DELETE CASCADE,
+                ts DATE NOT NULL,
+                nav DOUBLE PRECISION NOT NULL,
+                source TEXT NOT NULL DEFAULT 'precomputed',
+                PRIMARY KEY (group_id, ts)
+            );
+            """
+        )
+    )
+    db.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS idx_group_nav_daily_group_ts
+            ON group_nav_daily(group_id, ts);
+            """
+        )
+    )
     db.commit()

@@ -23,3 +23,4 @@ class RankingItem(RichmanBaseModel):
 class CompareResponse(RichmanBaseModel):
     lines: list[CompareLine]
     ranking: list[RankingItem]
+    timings: dict[str, float | int] | None = None
